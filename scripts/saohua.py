@@ -6,7 +6,7 @@
   - 单批次内不重复（顺序推进）
   - 播完一批自动切下一批
   - 全部播完则回到第 1 批（记日志），等待补充新批次
-引读由 AI 生成（极简单句，非名言、不编造出处）；生成失败则只发原句。
+引读来自本地预写素材 intros.json（2026-11-26 起不再调 AI，订阅不续费）；缺素材则只发原句。
 
 用法：
   python3 saohua.py            # 正常推送
@@ -18,13 +18,13 @@ import json
 import random
 import fcntl
 
-import ai_client
 import feishu_notify
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 STATE_FILE = os.path.join(BASE, "quotes_state.json")
 WEBHOOK_FILE = os.path.join(BASE, ".saohua_webhook")
 HISTORY_FILE = os.path.join(BASE, "saohua_history.json")
+INTROS_FILE = os.path.join(BASE, "intros.json")
 LOCK_FILE = os.path.join(BASE, ".saohua.lock")
 TITLE = "此刻"
 RECENT = 1000  # 2026-09-03 扩窗口到 1000，避免 231 条语料回环失忆 + 接纳旧 history 种回
@@ -176,27 +176,21 @@ def _build_quote_md(q):
     return md
 
 
-def _gen_intro(quote):
+def _load_intros():
     try:
-        prompt = (
-            "为下面这句话写一句极简的引读/解读，帮助读者停顿一下：\n"
-            f"「{quote}」\n\n"
-            "要求：不超过 28 字，点到为止；不要重复原句；不要加引号；不要 emoji；"
-            "像朋友随口点破的一句，而非名言。"
-        )
-        intro = ai_client.chat(
-            prompt,
-            system="你是写书摘引读的人，话少而准，不煽情。",
-            temperature=0.85,
-            max_tokens=60,
-            thinking=False,
-        )
-        intro = (intro or "").strip().strip("「」『』\"'").strip()
-        if intro:
-            return intro
-    except Exception as e:
-        print(f"[saohua] 引读生成失败: {e!r}")
-    return ""
+        with open(INTROS_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def _get_intro(quote):
+    """2026-11-26：AI 订阅不再续费，引读改为预写素材 intros.json，按原句文本索引。
+    没有对应素材就只发原句，不再调模型，也不会因为接口挂掉而降低推送。"""
+    key = (quote or "").strip()
+    if not key:
+        return ""
+    return (_load_intros().get(key) or "").strip()
 
 
 if __name__ == "__main__":
@@ -212,7 +206,7 @@ if __name__ == "__main__":
     q, loc = _pick(persist=not DRY)
     md_quote = _build_quote_md(q)
     wh = _webhook()
-    intro = _gen_intro(q.get("text", ""))
+    intro = _get_intro(q.get("text", ""))
 
     md = (intro + "\n\n" + md_quote) if intro else md_quote
 
